@@ -1,7 +1,8 @@
 // Express Server Entry Point
 const express = require('express');
-const { loadTasks, loadUsers, saveTasks } = require('./bouns');
-
+const fs = require('fs').promises;
+const path = require('path');
+const utils = require('./utils');
 const app = express();
 const PORT = 6060;
 
@@ -11,25 +12,41 @@ const users = [];
 
 loadTasks(tasks, "data/tasks.json");
 loadUsers(users, "data/users.json");
+const loggedInUSer = loadLoggedInUser(users, "data/loggedInUser.json");
 
 // Middleware
 app.use(express.json());
 
+const isAuthenticated = (req, res, next) => {
+    if (!loggedInUser) {
+        return res.status(401).json({ error: 'User must be logged in' });
+    }
+    next();
+};
+
+
+const isAdmin = (req, res, next) => {
+    if (!loggedInUser || loggedInUser.role !== 'ADMIN') {
+        return res.status(403).json({ error: 'Admin access required' });
+    }
+    next();
+};
+
 // Routes
 app.get('/api/tasks', (req, res) => {
+     res.json(tasks);
     // should get all tasks from tasks array
-    res.json(tasks);
 });
 
 app.get('/api/tasks/search', (req, res) => {
     // query string should contain keyword and we should search in tasks array using this keyword
     // If the keyword exists on title or description we should respond with this task
-    const { keyword } = req.query;
+
+   const { keyword } = req.query;
 
     if (!keyword) {
         return res.status(400).json({ error: 'Keyword is required' });
     }
-
 
     const filteredTasks = tasks.filter(task =>
         task.title.toLowerCase().includes(keyword.toLowerCase()) ||
@@ -39,113 +56,157 @@ app.get('/api/tasks/search', (req, res) => {
     res.json(filteredTasks);
 });
 
+// YOU MUST BE LOGGED IN TO DO IT
 app.post('/api/tasks', (req, res) => {
-
-    // body should contain these info title, description, priority(high, low, medium)
-    // KEEP THIS CODE AFTER ADDING TASK TO TASKS ARRAY
+    // body should contain these info title, description
+    // priority(high, low, medium) + the username who created the task
     const { title, description, priority } = req.body;
+
     if (!title || !description || !priority) {
         return res.status(400).json({ error: 'Title, description, and priority are required' });
     }
-    const validPriorities = ['high', 'medium', 'low'];
-    if (!validPriorities.includes(priority.toLowerCase())) {
-        return res.status(400).json({ error: 'Priority must be high, medium, or low' });
+
+    if (!['high', 'low', 'medium'].includes(priority.toLowerCase())) {
+        return res.status(400).json({ error: 'Priority must be high, low, or medium' });
     }
 
-    const newTask = {
+    const task = {
+        id: tasks.length > 0 ? Math.max(...tasks.map(t => t.id)) + 1 : 1,
         title,
         description,
-        priority: priority.toLowerCase()
+        priority: priority.toLowerCase(),
+        username: loggedInUser.username
     };
-    tasks.push(newTask);
 
+    tasks.push(task);
     saveTasks(tasks, "data/tasks.json");
-    res.status(201).json(newTask);
+    res.status(201).json(task);
+
+   
 });
 
-app.get("/profile", (req, res) => {
-    // we get query string from req and search user in users array
-    const { username, email } = req.query;
+// YOU MUST BE LOGGED IN TO DO IT OR YOU ARE THE CREATOR OF THE TASK
+app.delete('/api/tasks/', (req, res) => {
+    // request should contain id of task to delete
+    const id = req.query.id;
 
-    if (!username && !email) {
-        return res.status(400).json({ error: 'Username or email is required' });
+    if (!id) {
+        return res.status(400).json({ error: 'Task ID is required' });
     }
 
-    const user = users.find(u =>
-        (username && u.username === username) ||
-        (email && u.email === email)
-    );
+    const taskIndex = tasks.findIndex(task => task.id === id);
+
+    if (taskIndex === -1) {
+        return res.status(404).json({ error: 'Task not found' });
+    }
+
+    if (tasks[taskIndex].username !== loggedInUser.username && loggedInUser.role !== 'ADMIN') {
+        return res.status(403).json({ error: 'You can only delete your own tasks or need admin rights' });
+    }
+
+    // KEEP THIS CODE AFTER ADDING TASK TO TASKS ARRAY
+    tasks.splice(taskIndex, 1);
+    saveTasks(tasks, "data/tasks.json");
+
+    res.status(200).json({ message: 'Task deleted successfully' });
+});
+
+app.get("/profile", (req, res)  => {
+    // we get query string from req and search user in users array
+const { username } = req.query;
+
+    if (!username) {
+        return res.status(400).json({ error: 'Username is required' });
+    }
+
+    const user = users.find(u => u.username === username);
 
     if (!user) {
         return res.status(404).json({ error: 'User not found' });
     }
 
-    const { password, ...userWithoutPassword } = user;
-    res.json(userWithoutPassword);
+    res.json({
+        username: user.username,
+        email: user.email,
+        role: user.role
+    });
 
 });
 
-app.post("/register", (req, res) => {
-    // body should contain these info username, email, password
-    // KEEP THIS CODE AFTER ADDING USER TO USERS ARRAY
-    const { username, email, password } = req.body;
+// YOU MUST BE LOGGED IN AND HAVE ADMIN ROLE TO DO IT
+app.delete("/profile", (req, res)  => {
+    // we get query string from req and search user in users array then delete this user
+const { username } = req.query;
 
-
-    if (!username || !email || !password) {
-        return res.status(400).json({ error: 'Username, email, and password are required' });
+    if (!username) {
+        return res.status(400).json({ error: 'Username is required' });
     }
 
+    const userIndex = users.findIndex(u => u.username === username);
 
-    if (users.find(u => u.username === username || u.email === email)) {
+    if (userIndex === -1) {
+        return res.status(404).json({ error: 'User not found' });
+    }
+
+    users.splice(userIndex, 1);
+    saveUsers(users, "data/users.json");
+    
+    
+    if (loggedInUser && loggedInUser.username === username) {
+        saveLoggedInUser(null);
+    }
+
+    res.status(200).json({ message: 'User deleted successfully' });
+
+});
+
+app.post("/register", (req, res)  => {
+    // body should contain these info username, email, password, role (ADMIN or USER)
+const { username, email, password, role } = req.body;
+
+    if (!username || !email || !password || !role) {
+        return res.status(400).json({ error: 'Username, email, password, and role are required' });
+    }
+
+    if (!['ADMIN', 'USER'].includes(role)) {
+        return res.status(400).json({ error: 'Role must be ADMIN or USER' });
+    }
+
+    if (users.some(u => u.username === username || u.email === email)) {
         return res.status(400).json({ error: 'Username or email already exists' });
     }
 
-    
-    const newUser = {
+    const user = {
         username,
         email,
-        password // you should hash the password
+        password, // In production, you should hash the password
+        role
     };
-
-    users.push(newUser);
-
-    saveTasks(users, "data/users.json");
-
-    const { password: _, ...userWithoutPassword } = newUser;
-    res.status(201).json(userWithoutPassword);
-
+    // KEEP THIS CODE AFTER ADDING USER TO USERS ARRAY
+    users.push(user);
+    saveUsers(users, "data/users.json");
+    res.status(201).json({ message: 'User registered successfully' });
 });
 
-app.post("/login", (req, res) => {
-    
-const { username, email, password } = req.body;
+app.post("/login", (req, res)  => {
+    // body should contain these info username or email, password
+    // After logging user data will be saved into a file named "data/loggedInUser.json"
+    // And we will use this file to check authentication for users in specifiec routes
 
-    if ((!username && !email) || !password) {
-        return res.status(400).json({ error: 'Username or email and password are required' });
-    }
 
-    
-    const user = users.find(u => 
-        (username && u.username === username) || 
-        (email && u.email === email)
-    );
-
+    const user = users.find(user => user.username === req.body.username || user.email === req.body.username);
     if (!user) {
-        return res.status(401).json({ error: 'Invalid credentials' });
+        return res.status(401).json({ message: "User Not Found" });
+    }
+    if (user.password !== req.body.password) {
+        return res.status(401).json({ message: "Invalid credentials" });
     }
 
-    
-    if (user.password !== password) {
-        return res.status(401).json({ error: 'Invalid credentials' });
-    }
-
-    
-    const { password: _, ...userWithoutPassword } = user;
-    res.json(userWithoutPassword);
-
+    saveLoggedInUser(user);
 });
 
 app.listen(PORT, () => {
     console.log(`Server is running on port ${PORT}`);
-    
 });
+
+

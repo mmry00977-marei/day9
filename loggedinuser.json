@@ -1,0 +1,70 @@
+const fs = require('fs').promises;
+const path = require('path');
+
+async function loadTasks(tasks, dbFile) {
+    try {
+        const data = await fs.readFile(path.join(__dirname, dbFile), 'utf8');
+        if (data) {
+            tasks.push(...JSON.parse(data));
+        }
+    } catch (error) {
+        console.error('Error loading tasks:', error);
+    }
+}
+
+async function saveTasks(tasks, dbFile) {
+    try {
+        await fs.writeFile(path.join(__dirname, dbFile), JSON.stringify(tasks, null, 2));
+    } catch (error) {
+        console.error('Error saving tasks:', error);
+    }
+}
+
+async function loadUsers(users, dbFile) {
+    try {
+        const data = await fs.readFile(path.join(__dirname, dbFile), 'utf8');
+        if (data) {
+            users.push(...JSON.parse(data));
+        }
+    } catch (error) {
+        console.error('Error loading users:', error);
+    }
+}
+
+async function saveUsers(users, dbFile) {
+    try {
+        await fs.writeFile(path.join(__dirname, dbFile), JSON.stringify(users, null, 2));
+    } catch (error) {
+        console.error('Error saving users:', error);
+    }
+}
+
+async function saveLoggedInUser(user) {
+    try {
+        await fs.writeFile(
+            path.join(__dirname, "data/loggedInUser.json"),
+            JSON.stringify(user || {}, null, 2)
+        );
+    } catch (error) {
+        console.error('Error saving logged in user:', error);
+    }
+}
+
+async function loadLoggedInUser() {
+    try {
+        const data = await fs.readFile(path.join(__dirname, "data/loggedInUser.json"), 'utf8');
+        return data ? JSON.parse(data) : null;
+    } catch (error) {
+        console.error('Error loading logged in user:', error);
+        return null;
+    }
+}
+
+module.exports = {
+    loadTasks,
+    saveTasks,
+    loadUsers,
+    saveUsers,
+    saveLoggedInUser,
+    loadLoggedInUser
+};
